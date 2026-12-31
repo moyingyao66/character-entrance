@@ -1,6 +1,6 @@
 import React from 'react';
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, delayRender, continueRender, staticFile, useCurrentFrame } from 'remotion';
-import { ActorView, Canvas, StickerFilter, useCanvas, pop, ramp, smooth } from './entrance';
+import { ActorView, Canvas, HAUL, StickerFilter, useCanvas, pop, ramp, seamAt, smooth } from './entrance';
 import type { Card, FilmProps, Shot, Source } from './types';
 
 const FONT = 'UserFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif';
@@ -27,7 +27,7 @@ const CardView: React.FC<{ c: Card }> = ({ c }) => {
   return <div style={{ ...st, padding: '.32em .7em .36em', borderRadius: '.3em', whiteSpace: 'pre', textAlign: 'center', lineHeight: 1.3, fontWeight: 800, fontFamily: FONT, fontSize: ((c.size ?? 5) / 100) * H, color: c.color ?? '#212A35', background: c.background ?? '#fff', boxShadow: '0 10px 26px rgba(0,0,0,.22)' }}>{c.text}</div>;
 };
 
-const ShotView: React.FC<{ shot: Shot; film: FilmProps }> = ({ shot, film }) => {
+const ShotView: React.FC<{ shot: Shot; film: FilmProps; carried?: boolean }> = ({ shot, film, carried }) => {
   const f = useCurrentFrame(), { width: W, height: H } = useCanvas();
   // 拉远：开始时原片正好铺满画面，结束时看到整个世界。按“看到的范围”插值，镜头不会甩
   let cam: string | undefined;
@@ -44,7 +44,7 @@ const ShotView: React.FC<{ shot: Shot; film: FilmProps }> = ({ shot, film }) => 
         {shot.world && <Img src={staticFile(shot.world)} style={{ position: 'absolute', width: '100%', height: '100%', objectFit: 'cover' }} />}
         {shot.source && <SourceView s={shot.source} start={shot.start} />}
         {shot.cards.filter((c) => !c.front).map((c, i) => <CardView key={i} c={c} />)}
-        {shot.actors.map((a, i) => <ActorView key={i} actor={a} film={film} stickerId="sticker" />)}
+        {shot.actors.filter((a) => !(carried && a.carry)).map((a, i) => <ActorView key={i} actor={a} film={film} stickerId="sticker" />)}
         {shot.cards.filter((c) => c.front).map((c, i) => <CardView key={i} c={c} />)}
       </AbsoluteFill>
       {film.labels && <div style={{ position: 'absolute', left: W * 0.012, top: H * 0.018, padding: '2px 10px', borderRadius: 6, background: 'rgba(0,0,0,.45)', color: 'rgba(255,255,255,.85)', fontFamily: FONT, fontSize: H * 0.02 }}>{shot.id}</div>}
@@ -70,10 +70,20 @@ export const Film: React.FC<FilmProps> = (film) => {
   const shot = film.shots[i], prev = film.shots[i - 1], n = Math.round(TURN_PAGE * fps);
   const turning = prev?.leave === 'turn' && f < shot.start + n;
   const t = turning ? ramp(f, shot.start, shot.start + n, smooth) : 0;
+  // 角色拉开或推走上一镜：上一镜整张跟着手走，这一镜在底下跟着挪一点
+  const hauler = prev?.actors.find((a) => a.carry), haul = hauler?.carry;
+  const hauling = !!haul && f < shot.start + Math.round(HAUL[haul.type] * fps);
+  let slide = 0, under = 0;
+  if (hauling && haul && hauler) {
+    const def = film.poses[hauler.poses[hauler.poses.length - 1].pose], w = (((hauler.height / 100) * H * def.w) / def.h / film.width) * 100;
+    const seam = Math.min(100, seamAt(haul, w, f, fps));
+    slide = haul.hand * (haul.type === 'pull' ? seam - 100 : seam);
+    under = haul.hand * (haul.type === 'pull' ? seam : seam - 100) * 0.25;
+  }
   return (
     <AbsoluteFill style={{ background: '#000' }}>
       <StickerFilter id="sticker" radius={H * 0.006} />
-      <ShotView key={shot.id} shot={shot} film={film} />
+      <AbsoluteFill style={{ transform: under ? `translateX(${under}%)` : undefined }}><ShotView key={shot.id} shot={shot} film={film} /></AbsoluteFill>
       {turning && (
         // 上一镜整张翻走，露出这一镜
         <AbsoluteFill style={{ transformOrigin: '0% 50%', transform: `perspective(${film.width * 1.3}px) rotateY(${-100 * t}deg)`, backfaceVisibility: 'hidden', boxShadow: '0 0 60px rgba(0,0,0,.5)' }}>
@@ -81,11 +91,19 @@ export const Film: React.FC<FilmProps> = (film) => {
           <AbsoluteFill style={{ background: `rgba(0,0,0,${0.4 * t})` }} />
         </AbsoluteFill>
       )}
+      {hauling && prev && hauler && (
+        <>
+          <AbsoluteFill style={{ transform: `translateX(${slide}%)`, boxShadow: '0 0 70px rgba(0,0,0,.55)' }}>
+            <Freeze frame={shot.start - 1}><ShotView key={prev.id} shot={prev} film={film} carried /></Freeze>
+          </AbsoluteFill>
+          <ActorView actor={hauler} film={film} stickerId="sticker" />
+        </>
+      )}
       {film.subtitles && <Subtitle film={film} />}
       {film.audio && <Audio src={staticFile(film.audio)} />}
       {film.sfx && film.shots.flatMap((s) => [
         ...(s.reveal > 0 ? [[s.start, 'whoosh'] as const] : []),
-        ...(s.leave === 'turn' && s.end < film.frames ? [[s.end, 'whoosh'] as const] : []),
+        ...(s.leave !== 'cut' && s.end < film.frames ? [[s.end, 'whoosh'] as const] : []),
         ...s.actors.map((a) => [a.at, 'pop'] as const),
       ]).map(([at, k], j) => <Sequence key={j} from={at} layout="none"><Audio src={staticFile(`_auto/${k}.wav`)} volume={k === 'pop' ? 0.5 : 0.3} /></Sequence>)}
     </AbsoluteFill>

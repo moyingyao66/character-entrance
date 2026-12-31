@@ -23,7 +23,15 @@
       "world": "world.png",
       "source": { "src": "clip.mp4", "from": 3, "box": [48, 9, 44, 44] },
       "cards": [{ "text": "全身：立起来", "at": "立起来", "x": 60, "y": 66, "size": 6 }],
-      "actors": [{ "enter": "stand", "at": "让他", "x": 24, "poses": [{ "pose": "full" }] }]
-    }
+      "actors": [{ "enter": "stand", "at": "让他", "x": 24, "poses": [{ "pose": "full" }] }],
+      "leave": "push", "leavePose": "full-push"
+    },
+    {
+      "id": "S05", "start": "下一段",
+      "source": { "src": "clip.mp4", "from": 0 },
+      "actors": [{ "enter": "popup", "at": "出来了", "x": 24, "poses": [{ "pose": "talk" }, { "pose": "point", "at": "方向" }] }],
+      "leave": "pull"
+    },
+    { "id": "S06", "start": "接着讲", "world": "world.png", "source": { "src": "clip.mp4", "from": 5, "box": [48, 9, 44, 44] } }
   ]
 }

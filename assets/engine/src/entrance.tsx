@@ -1,7 +1,7 @@
 /** 角色出场的动作组件。不依赖本 skill 的其他部分，可以单独拿到自己的 Remotion 工程里用。 */
 import React from 'react';
 import { Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
-import type { Actor, FilmProps, PoseDef } from './types';
+import type { Actor, Carry, FilmProps, PoseDef } from './types';
 
 /** 画布尺寸。平时就是成片尺寸；拼自查图时由外面指定 */
 export const Canvas = React.createContext<{ width: number; height: number } | null>(null);
@@ -22,6 +22,27 @@ export const pop = (t: number) => {
 
 const EXIT = 0.27; // 退场秒数
 const TURN = 0.15; // 转到侧面的秒数，转回来再用同样长
+
+/* 角色带着画面走：先跑到画面边上抓住（RUN），停一下（GRIP），再带着整个画面走（HAUL） */
+const RUN = 0.36, GRIP = 0.1;
+export const HAUL = { pull: 0.7, push: 0.9 };
+/** 画面边缘现在在哪（画面宽度的百分比，手在右边时的坐标；手在左边就左右对称）。w 是角色图宽度占画面宽度的百分比 */
+export const seamAt = (c: Carry, w: number, f: number, fps: number) => {
+  const p = ramp(f, c.at, c.at + Math.round(HAUL[c.type] * fps), c.type === 'pull' ? Easing.bezier(0.5, 0, 0.75, 0.9) : Easing.bezier(0.45, 0, 0.7, 0.9));
+  // 拉：抓着右边缘往左走，走到头时人也出画。推：顶着左边缘往右走，多走一个身位，人才出画
+  return c.type === 'pull' ? 100 * (1 - p) : (100 + (c.reach + c.back) * w) * p;
+};
+/** 角色中线的横坐标、离地高度和前倾角度 */
+const carryMove = (c: Carry, x: number, w: number, tall: number, f: number, fps: number) => {
+  const mirror = (v: number) => (c.hand > 0 ? v : 100 - v), start = c.at - Math.round((RUN + GRIP) * fps), grip = c.at - Math.round(GRIP * fps);
+  const run = ramp(f, start, grip, Easing.inOut(Easing.quad)), hold = seamAt(c, w, f, fps) - (c.reach - 0.03) * w;
+  const haul = ramp(f, grip, c.at + Math.round(0.12 * fps));
+  // 拉的时候身子往后仰，推的时候往前压。仰和压会把手带离画面边缘，这里补回来
+  const lean = (c.type === 'push' ? 8 : -9) * haul, fix = Math.sin((lean * Math.PI) / 180) * c.up * tall;
+  const at = mirror(x) + (hold - mirror(x)) * run - fix;
+  const step = f < grip ? Math.abs(Math.sin(run * Math.PI * 2)) : Math.abs(Math.sin(((f - c.at) / fps) * Math.PI * 4.2)) * (f >= c.at ? 0.8 : 0);
+  return { x: mirror(at), hop: step, lean: c.hand * lean };
+};
 
 /** 白色描边，像剪下来的贴纸。每个画面放一次 */
 export const StickerFilter: React.FC<{ id: string; radius: number }> = ({ id, radius }) => (
@@ -51,7 +72,8 @@ const PoseImage: React.FC<{ def: PoseDef; open: boolean; blink: boolean }> = ({ 
 
 export const ActorView: React.FC<{ actor: Actor; film: Pick<FilmProps, 'poses' | 'mouth'>; stickerId: string }> = ({ actor: a, film, stickerId }) => {
   const f = useCurrentFrame(), { fps, width: W, height: H } = useCanvas();
-  if (f < a.at || f >= a.out) return null;
+  const end = a.carry ? a.carry.at + Math.round(HAUL[a.carry.type] * fps) : a.out;
+  if (f < a.at || f >= end) return null;
 
   // 当前姿势，以及转身转到哪了：转到 90 度（看不见）那一刻换图，画面上永远只有一个人
   let i = 0;
@@ -63,10 +85,11 @@ export const ActorView: React.FC<{ actor: Actor; film: Pick<FilmProps, 'poses' |
 
   const def = film.poses[a.poses[i].pose];
   const h = (a.height / 100) * H, w = (h * def.w) / def.h;
-  const left = (a.x / 100) * W - w / 2, top = (a.foot / 100) * H - h;
+  const go = a.carry ? carryMove(a.carry, a.x, (w / W) * 100, (h / W) * 100, f, fps) : { x: a.x, hop: 0, lean: 0 };
+  const ground = (a.foot / 100) * H - h, left = (go.x / 100) * W - w / 2, top = ground - go.hop * H * (a.enter === 'stand' ? 0.022 : 0.01);
 
   const p = pop((f - a.at) / fps);
-  const q = a.exit === 'none' ? 0 : ramp(f, a.out - 1 - Math.round(EXIT * fps), a.out - 1, Easing.in(Easing.quad)); // 0 = 还在，1 = 走完
+  const q = a.exit === 'none' || a.carry ? 0 : ramp(f, a.out - 1 - Math.round(EXIT * fps), a.out - 1, Easing.in(Easing.quad)); // 0 = 还在，1 = 走完
   const breathe = 1 + 0.006 * Math.sin(((f - a.at) / fps) * 2 * Math.PI * 0.32);
   const blinkAt = (f - a.at) % Math.round(3.3 * fps), blink = blinkAt >= Math.round(2.2 * fps) && blinkAt < Math.round(2.2 * fps) + 4;
 
@@ -88,9 +111,9 @@ export const ActorView: React.FC<{ actor: Actor; film: Pick<FilmProps, 'poses' |
   return (
     <>
       {stand && (
-        <div style={{ position: 'absolute', left: left + w * 0.12, top: top + h * 0.965, width: w * 0.76, height: h * 0.07, background: 'radial-gradient(closest-side, rgba(20,14,8,.5), rgba(20,14,8,0))', opacity: Math.min(1, p) * (1 - q) }} />
+        <div style={{ position: 'absolute', left: left + w * 0.12, top: ground + h * 0.965, width: w * 0.76, height: h * 0.07, background: 'radial-gradient(closest-side, rgba(20,14,8,.5), rgba(20,14,8,0))', opacity: Math.min(1, p) * (1 - q) }} />
       )}
-      <div style={{ position: 'absolute', left, top, width: w, height: h, transformOrigin: '50% 100%', transform: `${leave} ${move}`, filter: stand ? undefined : 'drop-shadow(0 12px 16px rgba(0,0,0,.35))' }}>
+      <div style={{ position: 'absolute', left, top, width: w, height: h, transformOrigin: '50% 100%', transform: `rotate(${go.lean}deg) ${leave} ${move}`, filter: stand ? undefined : 'drop-shadow(0 12px 16px rgba(0,0,0,.35))' }}>
         <div style={{ position: 'absolute', inset: 0, transform: `perspective(${H * 1.7}px) rotateY(${yaw}deg)${a.poses[i].flip ? ' scaleX(-1)' : ''}`, filter: a.sticker ? `url(#${stickerId})` : undefined }}>
           {/* 所有姿势图先挂上，换姿势时不会有一帧空白 */}
           {[...new Set(a.poses.map((k) => k.pose))].map((name) => (

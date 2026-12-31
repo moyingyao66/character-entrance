@@ -41,9 +41,9 @@ function readPng(file, pixels = false) {
     }
   }
   if (pixels) return { w, h, px };
-  let bottom = -1, clear = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (px[y * stride + x * 4 + 3] > 40) bottom = y; else clear++; }
-  return { w, h, opaque: clear < w * h * 0.02, bottomGap: (h - 1 - bottom) / h };
+  let bottom = -1, clear = 0, left = w, right = -1, leftY = 0, rightY = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if (px[y * stride + x * 4 + 3] > 40) { bottom = y; if (x < left) { left = x; leftY = y; } if (x > right) { right = x; rightY = y; } } else clear++; }
+  return { w, h, left: left / w, right: (right + 1) / w, leftUp: 1 - leftY / h, rightUp: 1 - rightY / h, opaque: clear < w * h * 0.02, bottomGap: (h - 1 - bottom) / h };
 }
 
 function writePng(file, w, h, px) {
@@ -141,7 +141,9 @@ function build(dir, { quiet = false } = {}) {
   if ((sc.shots ?? []).some((s) => s.actors?.length)) {
     if (need(path.posix.join(cdir, 'character.json'), '角色')) ch = readJson(path.join(dir, cdir, 'character.json'));
   }
-  const used = new Set((sc.shots ?? []).flatMap((s) => (s.actors ?? []).flatMap((a) => (a.poses ?? []).map((p) => p.pose))));
+  // 角色带走画面时用哪个姿势：写了 leavePose 用它，没写就依次找同名姿势、point
+  const haulPose = (s) => (['pull', 'push'].includes(s.leave) ? s.leavePose ?? [s.leave, 'point'].find((n) => ch.poses?.[n]) : undefined);
+  const used = new Set((sc.shots ?? []).flatMap((s) => [haulPose(s)].filter(Boolean).concat( (s.actors ?? []).flatMap((a) => (a.poses ?? []).map((p) => p.pose)))));
   for (const [name, d] of Object.entries(ch.poses ?? {})) {
     if (!used.has(name)) continue;
     const at = (f) => path.posix.join(cdir, f), who = `姿势 ${name}`;
@@ -154,12 +156,13 @@ function build(dir, { quiet = false } = {}) {
     if (!['full', 'half'].includes(d.body)) E(`${who}：character.json 里要写 body: "full"（全身）或 "half"（半身）`);
     if (Math.min(g.w, g.h) < 500) W(`${who}：图只有 ${g.w}×${g.h}，放大会糊`);
     for (const k of ['open', 'blink']) if (d[k] && need(at(d[k]), `${who} 的 ${k}`)) { const o = readPng(path.join(dir, at(d[k]))); if (o.w !== g.w || o.h !== g.h) E(`${who}：${d[k]} 和 ${d.src} 尺寸不一样`); }
-    poses[name] = { src: at(d.src), open: d.open && has(at(d.open)) ? at(d.open) : undefined, blink: d.blink && has(at(d.blink)) ? at(d.blink) : undefined, body: d.body, w: g.w, h: g.h };
+    poses[name] = { src: at(d.src), open: d.open && has(at(d.open)) ? at(d.open) : undefined, blink: d.blink && has(at(d.blink)) ? at(d.blink) : undefined, body: d.body, w: g.w, h: g.h, left: g.left ?? 0, right: g.right ?? 1, leftUp: g.leftUp ?? 0.5, rightUp: g.rightUp ?? 0.5 };
   }
 
   // 镜头
   const list = sc.shots ?? []; if (!list.length) E('shots 是空的');
   const starts = []; list.forEach((s, i) => starts.push(i === 0 ? 0 : when(s.start, starts[i - 1] ?? 0, `镜头 ${s.id ?? i + 1} 的 start`)));
+  const HAUL = { pull: 0.7, push: 0.9 }; let busy = 0; // busy：上一镜的角色还在画面里带路，到这一秒才走完
   let onStage = 0; const ids = new Set();
   const shots = list.map((s, i) => {
     const id = s.id ?? `S${String(i + 1).padStart(2, '0')}`, start = starts[i], end = starts[i + 1] ?? total ?? start + 1, who = `镜头 ${id}`;
@@ -183,7 +186,9 @@ function build(dir, { quiet = false } = {}) {
     }
     if (s.reveal && !s.source) E(`${who}：reveal 要配合 source 用`);
     if (s.reveal && !s.world) W(`${who}：有 reveal 但没有 world 背景图，拉远后四周是纯色`);
-    if (s.leave === 'turn' && i === list.length - 1) W(`${who}：最后一镜后面没有画面，翻页不会生效。去掉 leave，或让角色用 out 离场`);
+    if (s.leave && !['cut', 'turn', 'pull', 'push'].includes(s.leave)) E(`${who}：leave 只能是 cut、turn、pull 或 push`);
+    const last = i === list.length - 1, haul = ['pull', 'push'].includes(s.leave) && !last;
+    if (s.leave && s.leave !== 'cut' && last) W(`${who}：最后一镜后面没有画面，${s.leave} 不会生效。去掉 leave，或让角色用 out 离场`);
     const reveal = s.reveal ? Math.min(s.reveal === true ? 1.2 : s.reveal, end - start) : 0;
     const cards = (s.cards ?? []).map((c, k) => {
       const w = `${who} 第 ${k + 1} 张字卡`, at = c.at === undefined ? start : when(c.at, start, w);
@@ -218,11 +223,33 @@ function build(dir, { quiet = false } = {}) {
       if (len > 7) W(`${w}：一次待了 ${len.toFixed(1)} 秒，超过 3–6 秒。确认是不是讲完就走`);
       if (reveal && at < start + reveal - 0.35) W(`${w}：镜头还在大幅拉远就出场了。建议不早于 ${(start + reveal - 0.2).toFixed(2)} 秒`);
       const soon = [...cards.map((c) => c.at), ...keys.slice(1).map((p) => p.at)].some((x) => x >= F(at) - 1 && x <= F(at + 2));
+      if (at < busy - 0.01) E(`${w}：上一镜的角色还在带走画面，这时出场会同时看到两个人。改到 ${busy.toFixed(2)} 秒以后`);
       if (!soon) W(`${w}：站稳后 2 秒内没有换姿势，也没有新东西出现，看着像站着念稿`);
       info.push(`${id} 角色 ${at.toFixed(2)}–${out.toFixed(2)} 秒，${keys.map((p) => `${p.pose}@${(p.at / fps).toFixed(2)}`).join(' → ')}`);
       return { enter, exit: a.exit ?? (a.out === undefined ? 'none' : enter === 'stand' ? 'fold' : 'drop'), at: F(at), out: F(out), x: a.x ?? 25, foot, height, poses: keys, sticker: a.sticker ?? true };
     });
-    return { id, start: F(start), end: F(end), world: s.world, background: s.background ?? '#EDE7DB', source, reveal: F(reveal), cards, actors, leave: s.leave === 'turn' ? 'turn' : 'cut' };
+    busy = 0;
+    if (haul) {
+      const a = actors.at(-1), pose = haulPose(s), d = poses[pose], hand = s.leaveHand === 'left' ? -1 : 1, verb = s.leave === 'pull' ? '拉开' : '推走';
+      if (!a) E(`${who}：leave: "${s.leave}" 要有角色来${verb}画面，这一镜没有 actors`);
+      else if (!pose || !d) E(`${who}：角色${verb}画面要一张伸手的姿势图。画一张命名为 ${s.leave}，或在 leavePose 里写用哪个姿势`);
+      else {
+        const src = s.actors.at(-1), first = poses[a.poses[0]?.pose];
+        if (src.out !== undefined) E(`${who}：角色要留到最后${verb}画面，去掉这个角色的 out`);
+        if (s.leaveHand && !['left', 'right'].includes(s.leaveHand)) E(`${who}：leaveHand 只能是 left 或 right`);
+        if (first && (first.w !== d.w || first.h !== d.h)) E(`${who}：${pose} 和 ${a.poses[0].pose} 尺寸不一样，换姿势时会忽大忽小`);
+        if (a.enter === 'stand' && d.body === 'half') E(`${who}：角色是全身立着的，${verb}画面也要用全身图，${pose} 是半身图。画一张全身伸手的图，写在 leavePose 里`);
+        const grab = F(end) - Math.round(0.46 * fps), prev = a.poses.at(-1);
+        if (grab - prev.at < 0.5 * fps) W(`${who}：角色刚摆好 ${prev.pose} 就要去${verb}画面，太赶。这一镜至少再留 ${(0.5 - (grab - prev.at) / fps).toFixed(1)} 秒`);
+        if (reveal && end - 0.46 < start + reveal) E(`${who}：镜头还在拉远，角色就要去${verb}画面了。这一镜要更长`);
+        if (prev.pose !== pose) a.poses.push({ at: grab, pose, flip: false });
+        a.carry = { type: s.leave, at: F(end), hand, reach: hand > 0 ? d.right - 0.5 : 0.5 - d.left, back: hand > 0 ? 0.5 - d.left : d.right - 0.5, up: hand > 0 ? d.rightUp : d.leftUp };
+        a.exit = 'none'; busy = end + HAUL[s.leave];
+        const nextEnd = starts[i + 2] ?? total ?? busy; if (nextEnd < busy + 0.3) W(`${who}：下一镜太短，画面刚${verb}就没了`);
+        info.push(`${id} 结尾由角色${verb}画面，${(end - 0.46).toFixed(2)} 秒开始跑过去，${busy.toFixed(2)} 秒走完`);
+      }
+    }
+    return { id, start: F(start), end: F(end), world: s.world, background: s.background ?? '#EDE7DB', source, reveal: F(reveal), cards, actors, leave: last ? 'cut' : s.leave ?? 'cut' };
   });
   const frames = Math.max(1, F(total ?? 1));
   if (total) info.push(`全片 ${total.toFixed(1)} 秒，角色共 ${onStage.toFixed(1)} 秒（${Math.round((onStage / total) * 100)}%）`);
@@ -348,6 +375,7 @@ const cmds = {
       });
       fs_.add(s.end - 1);
       if (s.leave === 'turn') [4, 7].forEach((n) => fs_.add(s.end + n));
+      if (['pull', 'push'].includes(s.leave)) [-12, -7, 4, 9, 14, 19, 24].forEach((n) => fs_.add(s.end + n));
     });
     p.sheet = [...fs_].filter((n) => n >= 0 && n < p.frames).sort((a, b) => a - b).slice(0, 48);
     run(d, p, 'still', 'Sheet', newer(path.join(ROOT, 'out', path.basename(d)), 'sheet', '.png'));

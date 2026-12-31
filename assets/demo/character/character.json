@@ -3,6 +3,7 @@
   "asymmetric": true,
   "poses": {
     "full":  { "src": "full.png",  "open": "full-open.png",  "blink": "full-blink.png",  "body": "full" },
+    "full-push": { "src": "full-push.png", "open": "full-push-open.png", "blink": "full-push-blink.png", "body": "full" },
     "talk":  { "src": "talk.png",  "open": "talk-open.png",  "blink": "talk-blink.png",  "body": "half" },
     "point": { "src": "point.png", "open": "point-open.png", "blink": "point-blink.png", "body": "half" },
     "think": { "src": "think.png", "open": "think-open.png", "blink": "think-blink.png", "body": "half" },
