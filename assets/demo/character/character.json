@@ -1,0 +1,11 @@
+{
+  "name": "圆圆（示例机器人）",
+  "asymmetric": true,
+  "poses": {
+    "full":  { "src": "full.png",  "open": "full-open.png",  "blink": "full-blink.png",  "body": "full" },
+    "talk":  { "src": "talk.png",  "open": "talk-open.png",  "blink": "talk-blink.png",  "body": "half" },
+    "point": { "src": "point.png", "open": "point-open.png", "blink": "point-blink.png", "body": "half" },
+    "think": { "src": "think.png", "open": "think-open.png", "blink": "think-blink.png", "body": "half" },
+    "shock": { "src": "shock.png", "open": "shock-open.png", "blink": "shock-blink.png", "body": "half" }
+  }
+}

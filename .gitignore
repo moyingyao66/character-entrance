@@ -1,0 +1,6 @@
+.DS_Store
+node_modules/
+engine/
+!assets/engine/
+videos/
+out/

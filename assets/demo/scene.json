@@ -1,0 +1,29 @@
+{
+  "size": [1920, 1080],
+  "fps": 30,
+  "audio": "voice.wav",
+  "srt": "voice.srt",
+  "character": "character",
+  "shots": [
+    { "id": "S01", "source": { "src": "clip.mp4" } },
+    {
+      "id": "S02", "start": "镜头往后", "leave": "turn",
+      "world": "world.png",
+      "source": { "src": "clip.mp4", "box": [48, 9, 44, 44] },
+      "reveal": 1.3,
+      "cards": [{ "text": "大齿轮", "at": "大齿轮", "x": 62, "y": 66, "size": 6 }],
+      "actors": [
+        { "enter": "popup", "at": "讲解员", "out": "讲完", "x": 24,
+          "poses": [{ "pose": "talk" }, { "pose": "point", "at": "指给" }] }
+      ]
+    },
+    { "id": "S03", "start": "讲完", "source": { "src": "clip.mp4", "from": 0 } },
+    {
+      "id": "S04", "start": "要用全身",
+      "world": "world.png",
+      "source": { "src": "clip.mp4", "from": 3, "box": [48, 9, 44, 44] },
+      "cards": [{ "text": "全身：立起来", "at": "立起来", "x": 60, "y": 66, "size": 6 }],
+      "actors": [{ "enter": "stand", "at": "让他", "x": 24, "poses": [{ "pose": "full" }] }]
+    }
+  ]
+}
